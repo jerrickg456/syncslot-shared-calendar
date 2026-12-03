@@ -77,7 +77,8 @@ Other end-to-end checks run during development:
 
 - **stdio MCP bridge**: a real `mcp` client launched `mcp-server/server.py`, listed the 8 tools, and got a structured conflict (owner, IST label, 3 alternatives) from the live backend.
 - **Frontend**: `eslint src` is clean, `next build` succeeds, and a Playwright run (headless Edge) of the landing page, week view, live conflict modal, Connect page and 390 px mobile day view showed **0 console errors**.
-- **Live Google Calendar run (two real accounts)**: to fill in after deployment: User A books via the web, User B triggers the conflict via Claude voice, the alternative is booked, and changes appear in calendar.google.com and on the Vercel UI within about 4 seconds.
+- **Live Google Calendar run (two real accounts, production on Vercel + Firestore)**: both accounts signed in with Google and got their own colours; their Google refresh tokens are stored encrypted in Firestore. User A booked a 3:00–4:00 PM IST event through the REST API. User B then asked for 3:30 PM **through the live `/mcp` endpoint**, exactly as Claude calls it. The reply was `status: "conflict"`, naming User A's booking and offering 3 same-day alternatives (2–3 PM, 4–5 PM, 5–6 PM). B booked option 2 through MCP, A's next poll showed both events with their owners, and both were then deleted (one through REST, one through MCP). The events appeared in calendar.google.com.
+- **Latency finding**: the first deploy ran in Vercel's default `iad1` (US East) region while Firestore is in `asia-south1`, so `GET /events` took about 1.8 s on the server (several cross-continent Firestore round trips). Pinning the function to `bom1` (Mumbai) in [backend/vercel.json](../backend/vercel.json) brought it to 77–570 ms once warm, well inside the 4-second polling interval.
 
 ## 4. What I would do next
 

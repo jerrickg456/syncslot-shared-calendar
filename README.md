@@ -126,7 +126,7 @@ npm run dev                                            # http://localhost:3000
 
 **Backend → Vercel Functions** (Python runtime, Fluid compute: instances are reused and kept warm, so there is no per-request cold start):
 
-1. New Vercel project from this repo with **root directory `backend`**. Vercel auto-detects the FastAPI `app` in [backend/index.py](backend/index.py); [backend/.vercelignore](backend/.vercelignore) keeps tests and venvs out of the bundle.
+1. New Vercel project from this repo with **root directory `backend`**. [backend/vercel.json](backend/vercel.json) pins the function to `bom1` (Mumbai), next to the Firestore database, so each request avoids cross-region round trips. Vercel auto-detects the FastAPI `app` in [backend/index.py](backend/index.py); [backend/.vercelignore](backend/.vercelignore) keeps tests and venvs out of the bundle.
 2. Environment variables: everything in [backend/.env.example](backend/.env.example), with `ENVIRONMENT=production`, `FRONTEND_URL=https://<your-app>.vercel.app` and `GOOGLE_REDIRECT_URI=https://<your-backend>.vercel.app/auth/google/callback`.
 3. Deploy. The health check is `GET /health`.
 
