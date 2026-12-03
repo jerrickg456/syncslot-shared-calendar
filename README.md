@@ -11,7 +11,7 @@ SyncSlot lets two or more people share one Google Calendar without double-bookin
 | Web app (Vercel) | <https://syncslot-orcin.vercel.app> |
 | Backend API + OpenAPI docs | <https://syncslot-api.vercel.app/docs> |
 | MCP endpoint | `https://syncslot-api.vercel.app/mcp` (needs an API key) |
-| Demo video | `<link>` |
+| Demo video (4:54) | <https://drive.google.com/file/d/1ewSy__sAkkm3T6VLuPj5MswDxQA-xvwQ/view?usp=sharing> |
 | AI code evaluation & testing report | [docs/AI_REPORT.md](docs/AI_REPORT.md) |
 
 ---
