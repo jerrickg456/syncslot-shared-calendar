@@ -217,9 +217,30 @@ Example 409:
 - All secrets come from environment variables. `.env` is git-ignored, and production startup fails fast on weak or missing secrets.
 - CORS is restricted to the configured frontend origin. Writes use `sendUpdates=none`, so the demo never emails invites.
 
-## Reviewer access
+## Reviewer demo access
 
-Multi-user behaviour across both Google accounts is shown in the video. To try the live site yourself, send the owner your Google address to be added as an OAuth test user and a viewer of the shared calendar. Or open the calendar's read-only embed link from `GET /calendar` (`embed_url`, if the calendar is made public), or run the app locally in offline mode (see step 4).
+No Gmail passwords are shared, ever. Access to the live app is limited to approved Google accounts: right now the two demo accounts, User A (calendar owner) and User B (editor). **Multi-user behaviour across both accounts is shown in the demo video** (link in the table at the top), including sign-in, live sync between the two screens, the cross-user conflict warning, and Claude adding and editing events through MCP.
+
+There are three ways to inspect it yourself:
+
+**1. Shared calendar preview (no sign-in).** The shared calendar is published read-only:
+
+- <https://calendar.google.com/calendar/embed?src=fc875ebde10d2756dec9abfe2c5c5e31818cbcc7a8331c5c7d7cf0f6fa637fa0%40group.calendar.google.com&ctz=Asia%2FKolkata>
+
+Events created in the web app or through Claude appear here within seconds. It is a view of the same Google Calendar the app writes to.
+
+**2. Use the live web app with your own Google account (OAuth test-user onboarding).**
+
+1. Email the repository owner the Google address you'd like to use.
+2. The owner adds it under *Google Auth Platform → Audience → Test users*, and shares the calendar with it (*Make changes to events*). This takes about a minute.
+3. Open <https://syncslot-orcin.vercel.app> and click **Sign in with Google**. Google shows "Google hasn't verified this app", because the app is in testing mode; click **Continue**, then tick the calendar permissions.
+4. Book an event, then try an overlapping time to see the conflict warning and suggested slots. To try Claude, open **Connect Claude** in the bottom dock, create a key, and add the connector URL in Claude.
+
+Accounts that haven't been approved are blocked by Google with "Access blocked … can only be accessed by developer-approved testers". That's the expected behaviour, not a bug. In testing mode, Google ends sign-ins after 7 days, so sign in again if you are asked to.
+
+**3. Run it locally with no Google account.** Start the backend with `CALENDAR_BACKEND=memory ALLOW_DEV_LOGIN=true` and the frontend with `NEXT_PUBLIC_DEV_LOGIN=true` (see [Run locally](#4-run-locally)). Two "Continue as …" buttons let you play both users against an in-memory calendar in two browser windows.
+
+The REST API is documented at <https://syncslot-api.vercel.app/docs>; every endpoint except `/health` needs a session or API key.
 
 ## Known limitations
 

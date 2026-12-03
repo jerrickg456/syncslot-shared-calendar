@@ -36,3 +36,6 @@ serviceAccount*.json
 service-account*.json
 firebase-debug.log
 firestore-debug.log
+
+# demo recordings (upload to YouTube/Drive instead)
+video/
