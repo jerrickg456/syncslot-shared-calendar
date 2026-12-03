@@ -62,7 +62,7 @@ backend/                 FastAPI service (REST + remote MCP)
   app/routers/           auth (Google Sign-In), events, api-keys/activity
   app/firestore_repo.py  Firestore persistence (users, keys, event metadata, logs)
   index.py               Vercel entrypoint
-  tests/                 76 tests: engine, API, MCP, Google client, OAuth flow, Firestore (emulator)
+  tests/                 77 tests: engine, API, MCP, Google client, OAuth flow, Firestore (emulator)
 frontend/                Next.js 16 + Tailwind 4 + React Bits (Vercel)
 mcp-server/              stdio MCP bridge for Claude Desktop (calls the REST API with your key)
 skills/shared-calendar-scheduler/SKILL.md   Claude skill (workflow guide)

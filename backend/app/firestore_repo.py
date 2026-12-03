@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import json
 import logging
+import time
 from typing import Any
 
 from .db import _pick_color, new_id
@@ -33,13 +35,29 @@ def _load_service_account(raw: str | None) -> dict | None:
 
 class FirestoreRepository:
     def __init__(self, *, project_id: str | None, service_account_json: str | None,
-                 database: str = "(default)", prefix: str = "") -> None:
+                 database: str = "(default)", prefix: str = "", cache_seconds: float = 20.0) -> None:
         self._info = _load_service_account(service_account_json)
         self._project = project_id or (self._info or {}).get("project_id")
         self._database = database
         self._prefix = prefix
         self._client: Any = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        # Short per-instance read cache. The web app polls every 4 s and each poll needs the user,
+        # every calendar member and the metadata of each visible event; without this, one open tab
+        # costs ~10k document reads an hour against Firestore's 50k/day free quota. Writes made
+        # through this instance update or clear the cache immediately; other instances catch up
+        # within `cache_seconds`.
+        self._ttl = cache_seconds
+        self._users: tuple[float, list[dict]] | None = None
+        self._user: dict[str, tuple[float, dict]] = {}
+        self._meta: dict[str, tuple[float, dict | None]] = {}
+
+    def _fresh(self, stamp: float) -> bool:
+        return time.monotonic() - stamp < self._ttl
+
+    def _forget_users(self) -> None:
+        self._users = None
+        self._user.clear()
 
     # The gRPC aio channel is bound to the event loop it was created on; serverless runtimes may
     # hand us a fresh loop, so (re)create the client lazily per loop.
@@ -115,7 +133,9 @@ class FirestoreRepository:
         if existing:
             ref = self._col("users").document(existing["_id"])
             await ref.set(fields, merge=True)
+            self._forget_users()
             return self._doc(await ref.get())
+        self._forget_users()
         count = len([s async for s in self._col("users").select([]).stream()])
         doc = {**fields, "color": _pick_color(count), "timezone": None, "created_at": now}
         doc.setdefault("refresh_token_enc", None)
@@ -124,20 +144,30 @@ class FirestoreRepository:
         return {"_id": uid, **doc}
 
     async def get_user(self, user_id):
-        return self._doc(await self._col("users").document(user_id).get())
+        hit = self._user.get(user_id)
+        if hit and self._fresh(hit[0]):
+            return copy.deepcopy(hit[1])
+        doc = self._doc(await self._col("users").document(user_id).get())
+        if doc:
+            self._user[user_id] = (time.monotonic(), copy.deepcopy(doc))
+        return doc
 
     async def get_user_by_email(self, email):
         return await self._find_user("email_lower", email.lower())
 
     async def list_users(self):
-        users = await self._query(self._col("users"))
-        return sorted(users, key=lambda u: u["created_at"])
+        if self._users and self._fresh(self._users[0]):
+            return copy.deepcopy(self._users[1])
+        users = sorted(await self._query(self._col("users")), key=lambda u: u["created_at"])
+        self._users = (time.monotonic(), copy.deepcopy(users))
+        return users
 
     async def update_user(self, user_id, fields):
         ref = self._col("users").document(user_id)
         if not (await ref.get()).exists:
             return None
         await ref.set({**fields, "updated_at": now_utc()}, merge=True)
+        self._forget_users()
         return self._doc(await ref.get())
 
     # ------------------------------------------------------------------ api keys
@@ -178,17 +208,30 @@ class FirestoreRepository:
         if not snap.exists and on_insert:
             data = {**{k: v for k, v in on_insert.items() if k not in fields}, **data}
         await ref.set(data, merge=True)
-        return self._doc(await ref.get())
+        doc = self._doc(await ref.get())
+        self._meta[event_id] = (time.monotonic(), copy.deepcopy(doc))
+        return doc
 
     async def get_event_meta(self, event_ids):
         if not event_ids:
             return {}
-        refs = [self._col("event_meta").document(i) for i in event_ids]
         out: dict[str, dict] = {}
-        async for snap in self.client.get_all(refs):
-            d = self._doc(snap)
-            if d:
-                out[d["_id"]] = d
+        missing = []
+        for i in event_ids:
+            hit = self._meta.get(i)
+            if hit and self._fresh(hit[0]):
+                if hit[1] is not None:
+                    out[i] = copy.deepcopy(hit[1])
+            else:
+                missing.append(i)
+        if missing:
+            refs = [self._col("event_meta").document(i) for i in missing]
+            now = time.monotonic()
+            async for snap in self.client.get_all(refs):
+                d = self._doc(snap)
+                self._meta[snap.id] = (now, copy.deepcopy(d))  # cache misses too (events made in Google Calendar)
+                if d:
+                    out[d["_id"]] = d
         return out
 
     # ------------------------------------------------------------------ logs

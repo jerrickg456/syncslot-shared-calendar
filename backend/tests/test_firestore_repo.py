@@ -76,9 +76,45 @@ async def test_event_meta_keeps_original_creator(repo):
 
 
 async def test_logs_are_newest_first(repo):
+    import asyncio
+
     for i in range(3):
         await repo.log_activity({"action": "created", "n": i})
+        await asyncio.sleep(0.02)  # distinct timestamps; Windows clock ticks are coarse
     await repo.log_conflict({"requested_by": "a", "conflicts": [{"event_id": "e1"}]})
     acts = await repo.list_activity(limit=2)
     assert [a["n"] for a in acts] == [2, 1]
     assert (await repo.list_conflicts())[0]["conflicts"][0]["event_id"] == "e1"
+
+
+async def test_read_cache_saves_reads_and_writes_refresh_it(repo):
+    a = await repo.upsert_google_user(google_sub="sub-c", email="c@example.com", name="Cara",
+                                      picture=None, refresh_token_enc=None)
+    await repo.upsert_event_meta("ev9", {"title": "Sync"}, on_insert={"created_by": a["_id"]})
+    assert [u["name"] for u in await repo.list_users()] == ["Cara"]
+    assert (await repo.get_user(a["_id"]))["name"] == "Cara"
+    assert (await repo.get_event_meta(["ev9", "unknown"]))["ev9"]["title"] == "Sync"
+
+    # Polls inside the cache window don't touch Firestore at all.
+    real_query, real_col = repo._query, repo._col
+
+    def boom(*_a, **_k):
+        raise AssertionError("cached read hit Firestore")
+
+    repo._query, repo._col = boom, boom
+    try:
+        assert [u["name"] for u in await repo.list_users()] == ["Cara"]
+        assert (await repo.get_user(a["_id"]))["name"] == "Cara"
+        meta = await repo.get_event_meta(["ev9", "unknown"])
+        assert list(meta) == ["ev9"]
+        meta["ev9"]["title"] = "mutated by caller"  # callers get copies
+        assert (await repo.get_event_meta(["ev9"]))["ev9"]["title"] == "Sync"
+    finally:
+        repo._query, repo._col = real_query, real_col
+
+    # Writes through this instance are visible immediately.
+    await repo.update_user(a["_id"], {"timezone": "UTC"})
+    assert (await repo.get_user(a["_id"]))["timezone"] == "UTC"
+    assert (await repo.list_users())[0]["timezone"] == "UTC"
+    await repo.upsert_event_meta("ev9", {"title": "Sync 2"})
+    assert (await repo.get_event_meta(["ev9"]))["ev9"]["title"] == "Sync 2"

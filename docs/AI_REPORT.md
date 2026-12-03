@@ -5,7 +5,8 @@
 | Tool | Used for |
 |---|---|
 | **Claude Code** (Claude Opus, VS Code extension) | Primary pair-programmer: read the assessment PDF, proposed the architecture, wrote the backend, conflict engine, MCP server, SKILL.md, frontend and tests, ran the tests and builds, and did visual QA through headless-browser screenshots. |
-| **React Bits** registry (via the `shadcn` CLI) | Vendored UI components: Aurora, SplitText, StarBorder, ElectricBorder, SpotlightCard, ShinyText, AnimatedList, ClickSpark. |
+| **React Bits** registry (via the `shadcn` CLI) | Vendored UI components: Threads, BlurText, RotatingText, Magnet, StarBorder, GlareHover, ElectricBorder, SpotlightCard, ShinyText, CountUp, AnimatedList, Dock, ClickSpark, Stepper, DecryptedText. |
+| **Kokoro TTS**, **ffmpeg**, **Playwright** | Demo video: Claude Code wrote the narration, generated the voice with Kokoro (`af_heart`), recorded the web walkthrough with Playwright, timed subtitles from Kokoro's word timestamps, and assembled everything with ffmpeg. |
 
 **Prompting approach**
 
@@ -43,13 +44,14 @@
 | 21 | Form edge case | An end time earlier than the start (e.g. 23:00 → 00:30) was rejected as invalid. | The form treats it as crossing midnight. The server still rejects zero or negative durations and anything over 24 h. | review |
 | 22 | Firestore on serverless | The Firestore `AsyncClient` opens a gRPC aio channel that is bound to the event loop it was created on. Creating it at import time (outside the serving loop) can fail on a serverless runtime. | The client is created lazily and re-created if the running loop changes. | review |
 | 23 | Firestore queries | Case-insensitive email lookup and "newest first" logs would need regex or composite indexes that Firestore doesn't support or that must be created by hand. | Store `email_lower` and filter by equality. Every query is a single-field filter or a single-field `order_by`, covered by automatic indexes; revoked keys are filtered in code. Checked against the real Firestore emulator in `test_firestore_repo.py`. | test |
+| 24 | Firestore quota | Each 4-second poll re-read the signed-in user, every calendar member and each visible event's metadata. That is about 10,000 document reads an hour for one open tab, so Firestore's free 50,000/day quota would run out in about 5 hours of review. Found by reading the request path after deploying. | A 20-second per-instance read cache in `FirestoreRepository` for users and event metadata (misses are cached too, for events made directly in Google Calendar). Writes through the instance update the cache immediately. Test: `test_read_cache_saves_reads_and_writes_refresh_it`. | review |
 
 ## 3. Automated test results
 
 Run with `cd backend && pytest -q --cov=app`:
 
 ```
-76 passed in 14.4s   (Firestore emulator running)
+77 passed in 11.6s   (Firestore emulator running)
 
 app/conflicts.py          98%   <- conflict detection + slot suggestion engine
 app/services.py           88%
@@ -67,7 +69,7 @@ TOTAL                     88%
 | `test_api.py` | 18 | CRUD round trip with attribution. Cross-user 409 with owner and alternatives, then booking the alternative succeeds. Conflict persisted to the logs. Cross-timezone conflicts. Move keeps duration. Edit by another user keeps ownership. Delete then 404. Live `/events/check`. `/slots`. Validation errors. API-key lifecycle and `claude_mcp` source attribution. Concurrent race → exactly one winner. CORS. Production config guard. |
 | `test_mcp.py` | 6 | JSON-RPC over Streamable HTTP as Claude calls it: auth required (session JWTs rejected), tool list, context, **voice flow add → find → move → delete**, **cross-user conflict → alternatives → book option 2 next turn**, update conflicts and error shapes. |
 | `test_google_provider.py` | 10 | Mocked Google API: token caching, 401 → refresh and retry, `invalid_grant` → re-auth, missing refresh token, rotated refresh token re-encrypted, pagination and cancelled events dropped, URL-encoding of the calendar ID, 404/403 mapping, `sendUpdates=none`, offline-access consent URL. |
-| `test_firestore_repo.py` | 4 | Against the **Firestore emulator**: user upsert keeps id, colour and refresh token across logins; case-insensitive email; API key create, find, touch, revoke (only by its owner); event metadata keeps the original creator; logs come back newest first. |
+| `test_firestore_repo.py` | 5 | Against the **Firestore emulator**: user upsert keeps id, colour and refresh token across logins; case-insensitive email; API key create, find, touch, revoke (only by its owner); event metadata keeps the original creator; logs come back newest first; polls inside the cache window make zero Firestore reads, and writes refresh the cache. |
 | `test_oauth_flow.py` | 6 | Sign-in success (token only in the URL fragment, refresh token encrypted), forged `state` rejected, missing nonce cookie rejected, calendar scope must be granted, consent denied, dev login disabled by default. |
 
 Other end-to-end checks run during development:
