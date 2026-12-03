@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-display: var(--font-display-face);
+
+  --color-ink: #f6f7f9;
+  --color-ink-2: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1f3f6;
+  --color-line: #e4e7ec;
+  --color-line-soft: #eef0f3;
+  --color-text: #1b1f24;
+  --color-muted: #5f6b7a;
+  --color-faint: #98a2b3;
+  --color-clash: #e5484d;
+  --color-clash-soft: #fdeeee;
+  --color-free: #12a150;
+  --color-focus: #3b5bdb;
+  --color-focus-soft: #edf1ff;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  background: var(--color-ink);
+  color: var(--color-text);
+}
+
+body {
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-feature-settings: "ss01", "cv11";
+}
+
+.font-display {
+  font-family: var(--font-display-face), var(--font-body), sans-serif;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: #d6defc;
+}
+
+/* Thin, calm scrollbars inside the calendar */
+.scroll-quiet {
+  scrollbar-width: thin;
+  scrollbar-color: #d5d9e0 transparent;
+}
+
+/* An event that just arrived from Claude / Google Calendar glows once */
+@keyframes arrive {
+  0% {
+    box-shadow: 0 0 0 0 var(--ev-color), 0 0 24px 4px var(--ev-color);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent;
+  }
+}
+.ev-arrived {
+  animation: arrive 1.8s ease-out 1;
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.live-dot {
+  animation: live-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+/* Soft elevation used for cards and the event modal */
+.elev-1 {
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+}
+.elev-3 {
+  box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.18), 0 4px 12px rgba(16, 24, 40, 0.06);
+}

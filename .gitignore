@@ -1,0 +1,31 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+credentials*.json
+client_secret*.json
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# node / next
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+
+# os / editors
+.DS_Store
+Thumbs.db
+.vscode/
+
+# assessment brief (not part of the submission)
+CloudNative*Assessment*.pdf

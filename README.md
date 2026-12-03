@@ -1,0 +1,220 @@
+# SyncSlot: shared Google Calendar with conflict detection and a Claude MCP integration
+
+SyncSlot lets two or more people share one Google Calendar without double-booking each other.
+
+- **Web app (Next.js on Vercel)**: a Day/Week view of the shared calendar, colour-coded by person, with manual create, edit and delete. While you type a time it checks for conflicts live and offers alternative slots you can pick with one click. It refreshes every 4 seconds, so changes made in Google Calendar or by Claude show up on their own. It has **no AI chatbot**.
+- **Backend (FastAPI on Railway + MongoDB Atlas)**: CRUD endpoints that sync with the Google Calendar API using **each user's own OAuth credentials**. A timezone-aware conflict engine names who holds a clashing slot and suggests at least two free slots within working hours. Every create, edit, delete and blocked conflict is recorded in an audit trail.
+- **Claude integration (MCP + SKILL.md)**: a remote Streamable-HTTP MCP server at `/mcp` for claude.ai and the Claude desktop app, plus a local stdio bridge for `claude_desktop_config.json`. Both authenticate with **user-scoped API keys**. A `SKILL.md` workflow teaches Claude to add, edit and remove events by voice, and to handle conflicts conversationally by naming the owner, listing alternatives and booking the one the user picks.
+
+| | URL |
+|---|---|
+| Web app (Vercel) | `https://<your-app>.vercel.app` (fill in after deploy) |
+| Backend API + OpenAPI docs | `https://<your-backend>.up.railway.app/docs` |
+| MCP endpoint | `https://<your-backend>.up.railway.app/mcp` |
+| Demo video | `<link>` |
+| AI code evaluation & testing report | [docs/AI_REPORT.md](docs/AI_REPORT.md) |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Users["User A / User B"]
+      B[Browser]
+      C["Claude (claude.ai / Desktop)<br/>voice dictation"]
+    end
+    B -- "Google Sign-In (OAuth code flow)<br/>session JWT" --> API
+    C -- "MCP Streamable HTTP /mcp<br/>user-scoped API key" --> API
+    C -. "or stdio bridge<br/>(mcp-server/server.py)" .-> API
+    subgraph Railway["FastAPI service (always warm)"]
+      API[REST API + /mcp] --> SVC[EventService<br/>conflict engine]
+    end
+    SVC -- "Calendar API v3<br/>as the acting user" --> GC[(Shared Google Calendar)]
+    SVC -- "users, API keys, event metadata,<br/>conflict logs, activity" --> DB[(MongoDB Atlas)]
+    B -- "polls GET /events every 4s" --> API
+```
+
+**Single source of truth**: Google Calendar holds the events. MongoDB holds who created or edited what (and from where: web, Claude or Google Calendar), the hashed API keys, the encrypted Google refresh tokens, the conflict logs and the activity feed. The web UI and both MCP transports call the **same `EventService`**, so attribution, conflict rules and logging are identical whichever way a change comes in.
+
+### Conflict rules ([backend/app/conflicts.py](backend/app/conflicts.py))
+
+- Intervals are half-open `[start, end)`. Two events conflict iff `a.start < b.end && b.start < a.end`, so **back-to-back bookings (14:00–15:00 and 15:00–16:00) do not conflict**.
+- Everything is compared as timezone-aware UTC instants: 14:00 IST and 08:30 UTC are the same moment. Naive inputs are read as wall-clock time in the zone given (`IST`, `UTC`, `PST`… or any IANA name).
+- Checked against **every** event on the shared calendar, including ones made directly in calendar.google.com. All-day and "free" (transparent) events don't block time.
+- On a conflict the API returns **409** with the conflicting bookings (title, owner, time range) and **at least 2 alternative slots** of the same length:
+  - inside working hours (default **09:00–18:00 in the requester's time zone**, DST-safe, configurable);
+  - on the same day first, ordered by closeness to the requested time and kept apart from each other, then falling forward to later days if the day is full;
+  - never in the past;
+  - including edge-aligned slots that start exactly when a busy block ends.
+- **Race safety**: check-and-write is serialised inside the process. After each insert, a verification read rolls the booking back if a rival overlapping event (for example one created in Google Calendar at the same moment) got there first.
+
+---
+
+## Repository layout
+
+```
+backend/                 FastAPI service (REST + remote MCP)
+  app/conflicts.py       pure conflict + slot-suggestion engine
+  app/services.py        EventService: Google sync, attribution, audit, race guard
+  app/google_calendar.py Calendar API client (per-user OAuth, refresh, retries) + in-memory fake
+  app/mcp_server.py      MCP tools + API-key guard for /mcp
+  app/routers/           auth (Google Sign-In), events, api-keys/activity
+  tests/                 72 tests: engine, API, MCP, Google client, OAuth flow
+frontend/                Next.js 16 + Tailwind 4 + React Bits (Vercel)
+mcp-server/              stdio MCP bridge for Claude Desktop (calls the REST API with your key)
+skills/shared-calendar-scheduler/SKILL.md   Claude skill (workflow guide)
+docs/AI_REPORT.md        AI code evaluation & testing report
+docs/DEMO_SCRIPT.md      split-screen video walkthrough script
+```
+
+---
+
+## Setup
+
+### 1. Google Cloud project (free, no billing account)
+
+1. Create a project at <https://console.cloud.google.com>.
+2. **APIs & Services → Library → Google Calendar API → Enable**.
+3. **Google Auth Platform → Branding**: set the app name and support email. **Audience**: set *External*, then under **Test users** add both Google accounts (User A and User B).
+4. **Data Access → Add scopes**: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/calendar.events` and `https://www.googleapis.com/auth/calendar.readonly`.
+5. **Clients → Create client → Web application**:
+   - Authorized redirect URIs: `http://localhost:8000/auth/google/callback` and `https://<your-backend>/auth/google/callback`
+   - Copy the **Client ID** and **Client secret**.
+
+### 2. Shared calendar
+
+1. As **User A**, in calendar.google.com: **Other calendars → + → Create new calendar** (e.g. "Team Shared").
+2. Open its settings, then **Share with specific people → add User B → "Make changes to events"**.
+3. Under **Integrate calendar**, copy the **Calendar ID** (`…@group.calendar.google.com`) into `SHARED_CALENDAR_ID`.
+
+### 3. MongoDB Atlas (free M0)
+
+Create a free cluster and a database user, then allow network access from your host (`0.0.0.0/0` is fine for a demo; Railway egress IPs aren't static). Copy the `mongodb+srv://…` connection string into `MONGODB_URI`.
+
+### 4. Run locally
+
+```bash
+# backend
+cd backend
+python -m venv .venv && .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env                                   # fill in the values from steps 1-3
+python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # -> JWT_SECRET
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"    # -> TOKEN_ENCRYPTION_KEY
+uvicorn app.main:app --reload --port 8000
+pytest -q                                              # 72 tests
+
+# frontend
+cd ../frontend
+npm install
+echo NEXT_PUBLIC_API_URL=http://localhost:8000 > .env.local
+npm run dev                                            # http://localhost:3000
+```
+
+**Offline mode (no Google or Mongo needed)**: start the backend with `CALENDAR_BACKEND=memory ALLOW_DEV_LOGIN=true` and the frontend with `NEXT_PUBLIC_DEV_LOGIN=true`. The landing page then shows "Continue as Alice / Bob" buttons backed by an in-memory calendar. Dev login is refused in production.
+
+### 5. Deploy
+
+**Backend → Railway** (always-on, no cold starts; [backend/railway.json](backend/railway.json) and [backend/Dockerfile](backend/Dockerfile) are included):
+
+1. New project → Deploy from GitHub repo → **root directory `backend`**.
+2. Variables: everything in [backend/.env.example](backend/.env.example), with `ENVIRONMENT=production`, `FRONTEND_URL=https://<your-app>.vercel.app` and `GOOGLE_REDIRECT_URI=https://<your-backend>/auth/google/callback`.
+3. Settings → Networking → Generate domain. The health check is `GET /health`.
+
+In production the service refuses to start without a strong `JWT_SECRET`, a `TOKEN_ENCRYPTION_KEY` and a `MONGODB_URI`, and it refuses `ALLOW_DEV_LOGIN`.
+
+**Frontend → Vercel**: Import the repo with **root directory `frontend`** (framework: Next.js), set `NEXT_PUBLIC_API_URL=https://<your-backend>`, and deploy.
+
+---
+
+## Connecting Claude
+
+Each user signs in to the web app, opens **Connect Claude** and clicks **Create key**. The page shows a ready-to-paste connector URL and a Desktop config. Keys are `ssk_…`; only their SHA-256 hash is stored, and they can be revoked at any time.
+
+**Option 1: remote connector (claude.ai or the Claude desktop app)**
+Settings → Connectors → *Add custom connector* → URL `https://<your-backend>/mcp?key=ssk_…`
+
+**Option 2: local stdio server (`claude_desktop_config.json`)**
+```bash
+cd mcp-server && python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
+```
+```json
+{
+  "mcpServers": {
+    "shared-calendar": {
+      "command": "C:\\path\\to\\mcp-server\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\mcp-server\\server.py"],
+      "env": { "SYNCSLOT_API_URL": "https://<your-backend>", "SYNCSLOT_API_KEY": "ssk_…" }
+    }
+  }
+}
+```
+The key lives only in the local config (an environment variable for the process), never in Git.
+
+**Skill**: upload [skills/shared-calendar-scheduler](skills/shared-calendar-scheduler/SKILL.md) as a zip under Settings → Capabilities → Skills. The web app also serves it at `/shared-calendar-scheduler.zip`.
+
+**MCP tools**
+
+| Tool | Purpose |
+|---|---|
+| `get_scheduling_context` | today/tomorrow, the user's time zone, working hours, calendar members (resolves "tomorrow at 3 PM") |
+| `list_events` / `find_events` | read the calendar; find an event's id by title (`mine_only` for "my …") |
+| `check_availability` / `find_free_slots` | dry-run a slot; list free slots for a day |
+| `create_event` / `update_event` | conflict-checked writes; return `status: "conflict"` with owner, range and `suggested_alternatives` |
+| `delete_event` | remove an event |
+
+**Voice**: Windows Voice Typing (`Win + H`) or macOS Dictation in Claude's message box, or the Claude app's mic. For example:
+*"Schedule a 1-hour design sync tomorrow at 3 PM IST"*, *"Move my architecture review to 4:30 PM today"*, *"Cancel the design sync tomorrow at 3 PM"*.
+
+---
+
+## REST API
+
+Interactive docs are at `/docs`. All endpoints need `Authorization: Bearer <session JWT or ssk_ API key>`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/events?start&end&tz` | events with `owner`, `updated_by`, `source`, `is_mine` |
+| POST | `/events` | `{title, start, end \| duration_minutes, timezone, description}` → 201, or **409** with conflicts and suggestions |
+| PATCH | `/events/{id}` | partial update; moving only `start` keeps the duration; 409 on conflict |
+| DELETE | `/events/{id}` | 204 |
+| POST | `/events/check` | dry-run conflict check (powers the live warning in the form) |
+| GET | `/slots?date&duration_minutes&tz` | free slots within working hours |
+| GET/POST/DELETE | `/api-keys` | user-scoped keys for MCP |
+| GET | `/activity`, `/conflicts` | audit trail and conflict log (MongoDB) |
+| GET | `/me`, `/users`, `/calendar`, `/health` | profile, members and colours, calendar info and embed link, health |
+
+Example 409:
+
+```json
+{
+  "conflict": true,
+  "message": "That time slot overlaps with Alice's booking \"Architecture review\" (Thu 10 Dec, 2:30 PM – 3:30 PM IST).",
+  "conflicts": [{"title": "Architecture review", "owner": {"name": "Alice", "email": "alice@…"}, "label": "Thu 10 Dec, 2:30 PM – 3:30 PM IST"}],
+  "suggestions": [
+    {"label": "Thu 10 Dec, 1:30 PM – 2:30 PM IST", "start": "2026-12-10T08:00:00Z", "end": "2026-12-10T09:00:00Z", "same_day": true},
+    {"label": "Thu 10 Dec, 3:30 PM – 4:30 PM IST", "start": "2026-12-10T10:00:00Z", "end": "2026-12-10T11:00:00Z", "same_day": true}
+  ]
+}
+```
+
+---
+
+## Security
+
+- **No shared passwords.** Each person signs in with Google (authorization-code flow, `access_type=offline`). The OAuth `state` is a signed, 10-minute JWT bound to an HttpOnly nonce cookie (CSRF protection), and the session token reaches the browser in the URL **fragment**, so it never appears in server logs.
+- Google refresh tokens are **Fernet-encrypted at rest**. Access tokens are cached in memory only, refreshed under a per-user lock, and rotated refresh tokens are persisted.
+- MCP auth uses per-user API keys (SHA-256 hashed, revocable, last-used tracking). Web session JWTs are rejected on `/mcp`.
+- All secrets come from environment variables. `.env` is git-ignored, and production startup fails fast on weak or missing secrets.
+- CORS is restricted to the configured frontend origin. Writes use `sendUpdates=none`, so the demo never emails invites.
+
+## Reviewer access
+
+Multi-user behaviour across both Google accounts is shown in the video. To try the live site yourself, send the owner your Google address to be added as an OAuth test user and a viewer of the shared calendar. Or open the calendar's read-only embed link from `GET /calendar` (`embed_url`, if the calendar is made public), or run the app locally in offline mode (see step 4).
+
+## Known limitations
+
+- Recurring events are expanded (`singleEvents=true`) and treated as individual instances; editing applies to that single instance.
+- Freshness comes from 4-second polling plus a 2-second server cache, not Google push notifications (which need a verified public webhook domain).
+- The in-process write lock covers one backend instance; across replicas the post-write verification still catches races, but a distributed lock would be the next step.

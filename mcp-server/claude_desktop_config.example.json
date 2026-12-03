@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "shared-calendar": {
+      "command": "C:\path\to\finsentric\mcp-server\.venv\Scripts\python.exe",
+      "args": ["C:\path\to\finsentric\mcp-server\server.py"],
+      "env": {
+        "SYNCSLOT_API_URL": "https://YOUR-BACKEND.up.railway.app",
+        "SYNCSLOT_API_KEY": "ssk_paste_the_key_from_the_web_app"
+      }
+    }
+  }
+}
