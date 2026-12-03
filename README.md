@@ -219,7 +219,7 @@ Example 409:
 
 ## Reviewer demo access
 
-No Gmail passwords are shared, ever. Access to the live app is limited to approved Google accounts: right now the two demo accounts, User A (calendar owner) and User B (editor). **Multi-user behaviour across both accounts is shown in the demo video** (link in the table at the top), including sign-in, live sync between the two screens, the cross-user conflict warning, and Claude adding and editing events through MCP.
+No Gmail passwords are shared, ever. Access to the live app is limited to approved Google accounts: right now the two demo accounts, User A (calendar owner) and User B (editor). The **demo video** (link in the table at the top) shows the multi-user behaviour. Two users' screens sync side by side, and a cross-user conflict warning appears with suggested slots (recorded on a local copy with two demo users). Claude books an event through MCP on the live site, and the web app updates. The two real accounts were also tested end to end on production; see the live-run notes in [docs/AI_REPORT.md](docs/AI_REPORT.md).
 
 There are three ways to inspect it yourself:
 
