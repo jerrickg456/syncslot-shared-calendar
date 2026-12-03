@@ -14,6 +14,8 @@ def settings():
         allow_dev_login=True,
         jwt_secret="t" * 48,
         mongodb_uri=None,
+        firebase_project_id=None,
+        firebase_service_account_json=None,
         shared_calendar_id="shared-test@group.calendar.google.com",
         default_timezone="Asia/Kolkata",
     )

@@ -3,14 +3,14 @@
 SyncSlot lets two or more people share one Google Calendar without double-booking each other.
 
 - **Web app (Next.js on Vercel)**: a Day/Week view of the shared calendar, colour-coded by person, with manual create, edit and delete. While you type a time it checks for conflicts live and offers alternative slots you can pick with one click. It refreshes every 4 seconds, so changes made in Google Calendar or by Claude show up on their own. It has **no AI chatbot**.
-- **Backend (FastAPI on Railway + MongoDB Atlas)**: CRUD endpoints that sync with the Google Calendar API using **each user's own OAuth credentials**. A timezone-aware conflict engine names who holds a clashing slot and suggests at least two free slots within working hours. Every create, edit, delete and blocked conflict is recorded in an audit trail.
+- **Backend (FastAPI on Vercel + Firebase Cloud Firestore)**: CRUD endpoints that sync with the Google Calendar API using **each user's own OAuth credentials**. A timezone-aware conflict engine names who holds a clashing slot and suggests at least two free slots within working hours. Every create, edit, delete and blocked conflict is recorded in an audit trail.
 - **Claude integration (MCP + SKILL.md)**: a remote Streamable-HTTP MCP server at `/mcp` for claude.ai and the Claude desktop app, plus a local stdio bridge for `claude_desktop_config.json`. Both authenticate with **user-scoped API keys**. A `SKILL.md` workflow teaches Claude to add, edit and remove events by voice, and to handle conflicts conversationally by naming the owner, listing alternatives and booking the one the user picks.
 
 | | URL |
 |---|---|
-| Web app (Vercel) | `https://<your-app>.vercel.app` (fill in after deploy) |
-| Backend API + OpenAPI docs | `https://<your-backend>.up.railway.app/docs` |
-| MCP endpoint | `https://<your-backend>.up.railway.app/mcp` |
+| Web app (Vercel) | <https://syncslot-orcin.vercel.app> |
+| Backend API + OpenAPI docs | <https://syncslot-api.vercel.app/docs> |
+| MCP endpoint | `https://syncslot-api.vercel.app/mcp` (needs an API key) |
 | Demo video | `<link>` |
 | AI code evaluation & testing report | [docs/AI_REPORT.md](docs/AI_REPORT.md) |
 
@@ -27,15 +27,15 @@ flowchart LR
     B -- "Google Sign-In (OAuth code flow)<br/>session JWT" --> API
     C -- "MCP Streamable HTTP /mcp<br/>user-scoped API key" --> API
     C -. "or stdio bridge<br/>(mcp-server/server.py)" .-> API
-    subgraph Railway["FastAPI service (always warm)"]
+    subgraph Vercel["FastAPI on Vercel Functions (Fluid compute)"]
       API[REST API + /mcp] --> SVC[EventService<br/>conflict engine]
     end
     SVC -- "Calendar API v3<br/>as the acting user" --> GC[(Shared Google Calendar)]
-    SVC -- "users, API keys, event metadata,<br/>conflict logs, activity" --> DB[(MongoDB Atlas)]
+    SVC -- "users, API keys, event metadata,<br/>conflict logs, activity" --> DB[(Firebase Cloud Firestore)]
     B -- "polls GET /events every 4s" --> API
 ```
 
-**Single source of truth**: Google Calendar holds the events. MongoDB holds who created or edited what (and from where: web, Claude or Google Calendar), the hashed API keys, the encrypted Google refresh tokens, the conflict logs and the activity feed. The web UI and both MCP transports call the **same `EventService`**, so attribution, conflict rules and logging are identical whichever way a change comes in.
+**Single source of truth**: Google Calendar holds the events. Firestore holds who created or edited what (and from where: web, Claude or Google Calendar), the hashed API keys, the encrypted Google refresh tokens, the conflict logs and the activity feed. The web UI and both MCP transports call the **same `EventService`**, so attribution, conflict rules and logging are identical whichever way a change comes in.
 
 ### Conflict rules ([backend/app/conflicts.py](backend/app/conflicts.py))
 
@@ -60,7 +60,9 @@ backend/                 FastAPI service (REST + remote MCP)
   app/google_calendar.py Calendar API client (per-user OAuth, refresh, retries) + in-memory fake
   app/mcp_server.py      MCP tools + API-key guard for /mcp
   app/routers/           auth (Google Sign-In), events, api-keys/activity
-  tests/                 72 tests: engine, API, MCP, Google client, OAuth flow
+  app/firestore_repo.py  Firestore persistence (users, keys, event metadata, logs)
+  index.py               Vercel entrypoint
+  tests/                 76 tests: engine, API, MCP, Google client, OAuth flow, Firestore (emulator)
 frontend/                Next.js 16 + Tailwind 4 + React Bits (Vercel)
 mcp-server/              stdio MCP bridge for Claude Desktop (calls the REST API with your key)
 skills/shared-calendar-scheduler/SKILL.md   Claude skill (workflow guide)
@@ -88,9 +90,13 @@ docs/DEMO_SCRIPT.md      split-screen video walkthrough script
 2. Open its settings, then **Share with specific people → add User B → "Make changes to events"**.
 3. Under **Integrate calendar**, copy the **Calendar ID** (`…@group.calendar.google.com`) into `SHARED_CALENDAR_ID`.
 
-### 3. MongoDB Atlas (free M0)
+### 3. Firebase Cloud Firestore (free Spark plan)
 
-Create a free cluster and a database user, then allow network access from your host (`0.0.0.0/0` is fine for a demo; Railway egress IPs aren't static). Copy the `mongodb+srv://…` connection string into `MONGODB_URI`.
+1. At <https://console.firebase.google.com> add a project (you can pick the Google Cloud project from step 1).
+2. **Build → Firestore Database → Create database** (production mode; any location). The backend uses the Admin SDK credentials, so client security rules stay locked.
+3. **Project settings → Service accounts → Generate new private key**. Put the JSON on one line (or base64-encode it) into `FIREBASE_SERVICE_ACCOUNT_JSON`. Never commit the file; `*firebase-adminsdk*.json` is git-ignored.
+
+Collections: `users`, `api_keys`, `event_meta`, `conflict_logs`, `activity`. Every query is a single-field filter or sort, so no composite indexes are needed. MongoDB Atlas still works as an alternative (`MONGODB_URI`).
 
 ### 4. Run locally
 
@@ -103,7 +109,7 @@ cp .env.example .env                                   # fill in the values from
 python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # -> JWT_SECRET
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"    # -> TOKEN_ENCRYPTION_KEY
 uvicorn app.main:app --reload --port 8000
-pytest -q                                              # 72 tests
+pytest -q                                              # Firestore tests need the emulator, see below
 
 # frontend
 cd ../frontend
@@ -112,17 +118,19 @@ echo NEXT_PUBLIC_API_URL=http://localhost:8000 > .env.local
 npm run dev                                            # http://localhost:3000
 ```
 
-**Offline mode (no Google or Mongo needed)**: start the backend with `CALENDAR_BACKEND=memory ALLOW_DEV_LOGIN=true` and the frontend with `NEXT_PUBLIC_DEV_LOGIN=true`. The landing page then shows "Continue as Alice / Bob" buttons backed by an in-memory calendar. Dev login is refused in production.
+**Firestore tests**: `firebase emulators:start --only firestore --project demo-syncslot`, then run `pytest` with `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` (they skip without it).
+
+**Offline mode (no Google or database needed)**: start the backend with `CALENDAR_BACKEND=memory ALLOW_DEV_LOGIN=true` and the frontend with `NEXT_PUBLIC_DEV_LOGIN=true`. The landing page then shows "Continue as Alice / Bob" buttons backed by an in-memory calendar. Dev login is refused in production.
 
 ### 5. Deploy
 
-**Backend → Railway** (always-on, no cold starts; [backend/railway.json](backend/railway.json) and [backend/Dockerfile](backend/Dockerfile) are included):
+**Backend → Vercel Functions** (Python runtime, Fluid compute: instances are reused and kept warm, so there is no per-request cold start):
 
-1. New project → Deploy from GitHub repo → **root directory `backend`**.
-2. Variables: everything in [backend/.env.example](backend/.env.example), with `ENVIRONMENT=production`, `FRONTEND_URL=https://<your-app>.vercel.app` and `GOOGLE_REDIRECT_URI=https://<your-backend>/auth/google/callback`.
-3. Settings → Networking → Generate domain. The health check is `GET /health`.
+1. New Vercel project from this repo with **root directory `backend`**. Vercel auto-detects the FastAPI `app` in [backend/index.py](backend/index.py); [backend/.vercelignore](backend/.vercelignore) keeps tests and venvs out of the bundle.
+2. Environment variables: everything in [backend/.env.example](backend/.env.example), with `ENVIRONMENT=production`, `FRONTEND_URL=https://<your-app>.vercel.app` and `GOOGLE_REDIRECT_URI=https://<your-backend>.vercel.app/auth/google/callback`.
+3. Deploy. The health check is `GET /health`.
 
-In production the service refuses to start without a strong `JWT_SECRET`, a `TOKEN_ENCRYPTION_KEY` and a `MONGODB_URI`, and it refuses `ALLOW_DEV_LOGIN`.
+In production the service refuses to start without a strong `JWT_SECRET`, a `TOKEN_ENCRYPTION_KEY` and a database (`FIREBASE_SERVICE_ACCOUNT_JSON`), and it refuses `ALLOW_DEV_LOGIN`. A [Dockerfile](backend/Dockerfile) and [railway.json](backend/railway.json) are included if you prefer an always-on container (Railway or Cloud Run).
 
 **Frontend → Vercel**: Import the repo with **root directory `frontend`** (framework: Next.js), set `NEXT_PUBLIC_API_URL=https://<your-backend>`, and deploy.
 
@@ -182,7 +190,7 @@ Interactive docs are at `/docs`. All endpoints need `Authorization: Bearer <sess
 | POST | `/events/check` | dry-run conflict check (powers the live warning in the form) |
 | GET | `/slots?date&duration_minutes&tz` | free slots within working hours |
 | GET/POST/DELETE | `/api-keys` | user-scoped keys for MCP |
-| GET | `/activity`, `/conflicts` | audit trail and conflict log (MongoDB) |
+| GET | `/activity`, `/conflicts` | audit trail and conflict log (Firestore) |
 | GET | `/me`, `/users`, `/calendar`, `/health` | profile, members and colours, calendar info and embed link, health |
 
 Example 409:
@@ -217,4 +225,4 @@ Multi-user behaviour across both Google accounts is shown in the video. To try t
 
 - Recurring events are expanded (`singleEvents=true`) and treated as individual instances; editing applies to that single instance.
 - Freshness comes from 4-second polling plus a 2-second server cache, not Google push notifications (which need a verified public webhook domain).
-- The in-process write lock covers one backend instance; across replicas the post-write verification still catches races, but a distributed lock would be the next step.
+- The in-process write lock covers one function instance; across concurrent Vercel instances the post-write verification still catches races, but a Firestore-transaction lease would be the next step.

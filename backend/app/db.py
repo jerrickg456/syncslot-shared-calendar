@@ -1,7 +1,8 @@
 """Persistence layer: users, API keys, event metadata, conflict logs and activity.
 
-`MongoRepository` targets MongoDB Atlas (production). `MemoryRepository` has the
-same interface and is used for unit tests / local development without a DB.
+`FirestoreRepository` (app/firestore_repo.py) targets Firebase Cloud Firestore in production,
+`MongoRepository` targets MongoDB Atlas, and `MemoryRepository` has the same interface for unit
+tests / local development without a DB.
 """
 
 from __future__ import annotations
@@ -284,7 +285,15 @@ def _re_escape(text: str) -> str:
     return re.escape(text)
 
 
-def build_repository(uri: str | None, db_name: str) -> Repository:
-    if uri:
-        return MongoRepository(uri, db_name)
+def build_repository(settings) -> Repository:
+    backend = settings.database_backend
+    if backend == "firestore":
+        from .firestore_repo import FirestoreRepository
+
+        return FirestoreRepository(project_id=settings.firebase_project_id,
+                                   service_account_json=settings.firebase_service_account_json,
+                                   database=settings.firestore_database,
+                                   prefix=settings.firestore_collection_prefix)
+    if backend == "mongodb":
+        return MongoRepository(settings.mongodb_uri, settings.mongodb_db)
     return MemoryRepository()

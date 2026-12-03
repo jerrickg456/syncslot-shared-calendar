@@ -29,3 +29,10 @@ Thumbs.db
 
 # assessment brief (not part of the submission)
 CloudNative*Assessment*.pdf
+
+# firebase
+*firebase-adminsdk*.json
+serviceAccount*.json
+service-account*.json
+firebase-debug.log
+firestore-debug.log

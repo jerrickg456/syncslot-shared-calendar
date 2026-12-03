@@ -22,4 +22,4 @@ On Windows: snap Claude left (`Win + ←`), then snap the two browser windows in
 | 3:05 | Google Calendar (top-right) | Drag an event directly in Google Calendar. "Edits made in Google Calendar show up in my app on the next 4-second poll." |
 | 3:25 | Claude (User B), voice | *"Cancel the design sync tomorrow."* → deleted, and it disappears from both calendars. |
 | 3:45 | Vercel rail | Show **People** (colour per user), **Recent changes** (web / Claude / blocked double-booking), the **Live · synced** indicator and the Refresh button. |
-| 4:05 | — | "Backend: FastAPI on Railway with MongoDB Atlas, per-user Google OAuth, user-scoped API keys for MCP, 72 automated tests. Thanks!" |
+| 4:05 | — | "Backend: FastAPI on Vercel with Firebase Firestore, per-user Google OAuth, user-scoped API keys for MCP, 76 automated tests. Thanks!" |

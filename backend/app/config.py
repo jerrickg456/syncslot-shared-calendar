@@ -21,7 +21,12 @@ class Settings(BaseSettings):
     app_name: str = "SyncSlot Shared Calendar API"
     environment: str = "development"  # development | production | test
 
-    # Cloud database (MongoDB Atlas). When unset, an in-memory store is used (dev/tests only).
+    # Cloud database. Firebase Cloud Firestore is the default; MongoDB Atlas is also supported.
+    # With neither configured, an in-memory store is used (dev/tests only).
+    firebase_project_id: str | None = None
+    firebase_service_account_json: str | None = None  # key file JSON, raw or base64
+    firestore_database: str = "(default)"
+    firestore_collection_prefix: str = ""
     mongodb_uri: str | None = None
     mongodb_db: str = "shared_calendar"
 
@@ -51,6 +56,14 @@ class Settings(BaseSettings):
     slot_step_minutes: int = 15
     suggestion_count: int = 3
     events_cache_seconds: float = 2.0
+
+    @property
+    def database_backend(self) -> str:
+        if self.firebase_service_account_json or self.firebase_project_id:
+            return "firestore"
+        if self.mongodb_uri:
+            return "mongodb"
+        return "memory"
 
     @property
     def is_production(self) -> bool:
@@ -85,8 +98,8 @@ class Settings(BaseSettings):
                 problems.append("JWT_SECRET must be set to a random string of 32+ chars")
             if not self.token_encryption_key:
                 problems.append("TOKEN_ENCRYPTION_KEY must be set (Fernet key)")
-            if not self.mongodb_uri:
-                problems.append("MONGODB_URI must be set")
+            if self.database_backend == "memory":
+                problems.append("FIREBASE_SERVICE_ACCOUNT_JSON (or MONGODB_URI) must be set")
             if self.allow_dev_login:
                 problems.append("ALLOW_DEV_LOGIN must be false in production")
         if self.calendar_backend == "google":

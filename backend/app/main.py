@@ -27,7 +27,7 @@ log = logging.getLogger("calendar")
 
 
 def build_container(settings: Settings) -> Container:
-    repo = build_repository(settings.mongodb_uri, settings.mongodb_db)
+    repo = build_repository(settings)
     http = httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0),
                              limits=httpx.Limits(max_keepalive_connections=20, max_connections=50), http2=False)
     cipher = TokenCipher(settings.fernet_key)
@@ -54,7 +54,7 @@ def create_app(settings: Settings | None = None, container: Container | None = N
         c = app.state.container
         await c.repo.init()
         log.info("started: calendar_backend=%s db=%s", settings.calendar_backend,
-                 "mongodb" if settings.mongodb_uri else "memory")
+                 settings.database_backend)
         async with mcp.session_manager.run():
             yield
         await c.http.aclose()

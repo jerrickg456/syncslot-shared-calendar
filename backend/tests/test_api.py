@@ -203,6 +203,6 @@ def test_production_config_is_validated(settings):
     try:
         create_app(settings)
     except RuntimeError as exc:
-        assert "MONGODB_URI" in str(exc) and "ALLOW_DEV_LOGIN" in str(exc)
+        assert "FIREBASE_SERVICE_ACCOUNT_JSON" in str(exc) and "ALLOW_DEV_LOGIN" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("production config validation should fail")
